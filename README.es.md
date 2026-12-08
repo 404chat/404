@@ -78,11 +78,11 @@ El valor debe coincidir con la línea de tu archivo en `SHA256SUMS`.
 ### Instalar una versión concreta
 
 ```powershell
-$env:N404_VERSION = '0.1.1'; irm https://raw.githubusercontent.com/404chat/404/main/install.ps1 | iex
+$env:N404_VERSION = '0.1.3'; irm https://raw.githubusercontent.com/404chat/404/main/install.ps1 | iex
 ```
 
 ```bash
-N404_VERSION=0.1.1 curl -fsSL https://raw.githubusercontent.com/404chat/404/main/install.sh | bash
+N404_VERSION=0.1.3 curl -fsSL https://raw.githubusercontent.com/404chat/404/main/install.sh | bash
 ```
 
 ## Primer uso
