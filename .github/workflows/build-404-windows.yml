@@ -1,0 +1,143 @@
+name: build-404-windows
+
+on:
+  push:
+    branches: [rust-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Rust
+        run: rustup toolchain install
+        working-directory: packages/desktop
+      - name: Instalar dependencias
+        run: bun install
+      - name: CLI propio de 404
+        env:
+          OPENCODE_CHANNEL: latest
+          OPENCODE_VERSION: "0.2.0"
+        run: bun run build --single --baseline --skip-web-ui
+        working-directory: packages/cli
+      - name: Empaquetar la app y el instalador
+        shell: pwsh
+        working-directory: packages/desktop
+        env:
+          OPENCODE_RUNE_VERSION: "0.2.0"
+          OPENCODE_VERSION: "0.2.0"
+          OPENCODE_RUNE_BUILD_CHANNEL: stable
+          OPENCODE_RUNE_WINDOW_TITLE: "404"
+          OPENCODE_RUNE_BUNDLE_ID: chat.404.desktop
+          OPENCODE_RUNE_URL_SCHEME: chat404
+        run: |
+          $env:OPENCODE_CLI_BIN = (Resolve-Path "$env:GITHUB_WORKSPACE\packages\cli\dist\cli-windows-x64-baseline\bin\opencode.exe").Path
+          pwsh -NoProfile -File apps/installer/scripts/package.ps1 -Out "$env:GITHUB_WORKSPACE\out" -Profile release-thin -NoPgo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 404-windows-x64
+          path: out/*
+          if-no-files-found: error
+
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    continue-on-error: true
+    env:
+      OPENCODE_RUNE_VERSION: "0.2.0"
+      OPENCODE_VERSION: "0.2.0"
+      OPENCODE_RUNE_BUILD_CHANNEL: stable
+      OPENCODE_RUNE_WINDOW_TITLE: "404"
+      OPENCODE_RUNE_BUNDLE_ID: chat.404.desktop
+      OPENCODE_RUNE_URL_SCHEME: chat404
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Dependencias de Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake pkg-config nasm binutils zstd jq \
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libdbus-1-dev libudev-dev libssl-dev rpm squashfs-tools
+          bash packages/desktop/scripts/setup-linux-zig-cc.sh --glibc 2.31 --mode desktop
+      - name: Rust
+        run: rustup toolchain install
+        working-directory: packages/desktop
+      - run: bun install
+      - name: CLI propio de 404
+        run: bun run build --single --skip-web-ui
+        working-directory: packages/cli
+        env:
+          OPENCODE_CHANNEL: latest
+          OPENCODE_VERSION: "0.2.0"
+      - name: Empaquetar
+        working-directory: packages/desktop
+        run: |
+          zero=sha256:0000000000000000000000000000000000000000000000000000000000000000
+          export OPENCODE_BROWSER_ENGINE_TRUST=$zero OPENCODE_BROWSER_CEF_TRUST=$zero OPENCODE_OFFICE_ENGINE_TRUST=$zero
+          apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          cargo build --locked -p opencode-desktop --profile release-thin
+          mkdir -p "$RUNNER_TEMP/raw" "$GITHUB_WORKSPACE/out"
+          export OPENCODE_RUNE_CLI_BIN="$(ls $GITHUB_WORKSPACE/packages/cli/dist/cli-linux-x64*/bin/opencode | head -1)"
+          OPENCODE_RUNE_MAX_GLIBC=2.31 OPENCODE_LINUX_REQUIRE_ZST=1 bash apps/desktop/scripts/package-linux.sh target/release-thin/opencode-desktop "$RUNNER_TEMP/raw"
+          cp "$RUNNER_TEMP"/raw/OpenCode-Rune-* "$GITHUB_WORKSPACE/out/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 404-linux-x64
+          path: out/*
+          if-no-files-found: error
+
+  macos-arm64:
+    runs-on: macos-14
+    timeout-minutes: 120
+    continue-on-error: true
+    env:
+      OPENCODE_RUNE_VERSION: "0.2.0"
+      OPENCODE_VERSION: "0.2.0"
+      OPENCODE_RUNE_BUILD_CHANNEL: stable
+      OPENCODE_RUNE_WINDOW_TITLE: "404"
+      OPENCODE_RUNE_BUNDLE_ID: chat.404.desktop
+      OPENCODE_RUNE_URL_SCHEME: chat404
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Rust
+        run: rustup toolchain install
+        working-directory: packages/desktop
+      - run: bun install
+      - name: CLI propio de 404
+        run: bun run build --single --skip-web-ui
+        working-directory: packages/cli
+        env:
+          OPENCODE_CHANNEL: latest
+          OPENCODE_VERSION: "0.2.0"
+      - name: Empaquetar
+        working-directory: packages/desktop
+        env:
+          OPENCODE_RUNE_TARGET: aarch64-apple-darwin
+          OPENCODE_RUNE_PROFILE: release-thin
+          OPENCODE_RUNE_BUNDLE_CLI: "0"
+        run: |
+          apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          mkdir -p "$RUNNER_TEMP/app" "$GITHUB_WORKSPACE/out"
+          apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app"
+          app="$(ls -d "$RUNNER_TEMP"/app/*.app | head -1)"
+          cp "$(ls $GITHUB_WORKSPACE/packages/cli/dist/cli-darwin-arm64*/bin/opencode | head -1)" "$app/Contents/MacOS/opencode-cli" || true
+          /usr/bin/ditto -c -k --norsrc --keepParent "$app" "$GITHUB_WORKSPACE/out/404-macos-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 404-macos-arm64
+          path: out/*
+          if-no-files-found: error
